@@ -1,0 +1,5 @@
+uvicorn
+fastapi
+sglang
+transformers
+nvidia-cuda-nvcc-cu12

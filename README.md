@@ -31,10 +31,29 @@ pip install -e .
 playwright install
 ```
 
-Then in one process, host the model:
+Then in one process, host the model using either vLLM or SGLang:
+
+**Option 1: Using vLLM (Recommended)**
 ```bash
 vllm serve "microsoft/Fara-7B" --port 5000 --dtype auto 
 ```
+
+**Option 2: Using SGLang**
+It is recommended to use a separate virtual environment for SGLang to avoid dependency conflicts with vLLM.
+
+```bash
+# Create and activate a new environment
+python3 -m venv .sglang-venv
+source .sglang-venv/bin/activate
+
+# Install dependencies
+pip install -r src/fara/sglang/requirements.txt
+
+# Run the server
+export PYTHONPATH=$PYTHONPATH:$(pwd)/src
+python -m fara.sglang.az_sglang --model_url "microsoft/Fara-7B" --port 5000 --dtype auto
+```
+
 Then you can iterative query it with:
 ```bash
 fara-cli --task "whats the weather in new york now"
@@ -94,6 +113,20 @@ Fara-7B can automate everyday web tasks including:
 - Booking travel, movie tickets, and restaurant reservations
 - Shopping and comparing prices across retailers
 - Finding job postings and real estate listings
+
+**New: Soft Thinking Support** 🧠
+
+Fara now supports [Soft Thinking](https://arxiv.org/abs/2505.15778), an advanced inference technique that enables enhanced reasoning by operating in continuous concept space. This is particularly beneficial for:
+- Complex multi-step reasoning tasks
+- Mathematical problem solving
+- Tasks requiring careful planning
+
+See [SOFT_THINKING.md](SOFT_THINKING.md) for detailed usage instructions.
+
+```bash
+# Enable Soft Thinking for enhanced reasoning
+fara-cli --task "complex task" --enable_soft_thinking
+```
 
 ### Performance Highlights
 
