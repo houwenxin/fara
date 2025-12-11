@@ -33,9 +33,14 @@ class SGLang:
         port=5000,
         model_name="default",
         dtype="auto",
-        disable_cuda_graph=False,
+        disable_cuda_graph=True,
         mem_fraction_static=None,
         attention_backend="flashinfer",
+        enable_soft_thinking=False,
+        max_topk=15,
+        disable_overlap_schedule=False,
+        sampling_backend="flashinfer",
+        max_generated_tokens=32768,
     ):
         self.model_path = model_path
         self.device_id = device_id
@@ -55,6 +60,21 @@ class SGLang:
 
         if attention_backend:
             self.cmd += f" --attention-backend {attention_backend}"
+
+        if enable_soft_thinking:
+            self.cmd += " --enable-soft-thinking"
+
+        if max_topk:
+            self.cmd += f" --max-topk {max_topk}"
+
+        if disable_overlap_schedule:
+            self.cmd += " --disable-overlap-schedule"
+
+        if sampling_backend:
+            self.cmd += f" --sampling-backend {sampling_backend}"
+
+        if max_generated_tokens:
+            self.cmd += f" --max-total-tokens {max_generated_tokens}"
 
         self.model_name = model_name
         self.tensor_parallel_size = len(str(device_id).split(","))

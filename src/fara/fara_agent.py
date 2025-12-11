@@ -56,6 +56,7 @@ class FaraAgent:
         model_call_timeout: int = 20,
         max_rounds: int = 10,
         save_screenshots: bool = False,
+        enable_streaming: bool = False,
         logger: logging.Logger | None = None,
     ):
         self.downloads_folder = downloads_folder
@@ -74,6 +75,7 @@ class FaraAgent:
         if save_screenshots and self.downloads_folder is None:
             assert False, "downloads_folder must be set if save_screenshots is True"
         self.save_screenshots = save_screenshots
+        self.enable_streaming = enable_streaming
         self._facts = []
         self._task_summary = None
         self._num_actions = 0
@@ -163,26 +165,95 @@ class FaraAgent:
         self,
         history: List[LLMMessage],
         extra_create_args: Dict[str, Any] | None = None,
+        stream: bool = False,
     ) -> ModelResponse:
         """Make a model call using OpenAI client"""
         openai_messages = [message_to_openai_format(msg) for msg in history]
         request_params = {
             "model": self.client_config.get("model", "gpt-4o"),
             "messages": openai_messages,
+            "stream": stream,
         }
+        
+        # Standard OpenAI parameters
+        standard_params = [
+            "temperature", "top_p", "max_tokens", 
+            "frequency_penalty", "presence_penalty", "n",
+        ]
+        
+        # SGLang/vLLM-specific parameters that need to go in extra_body
+        extended_params = [
+            "temperature", "top_p", "max_tokens", 
+            "frequency_penalty", "presence_penalty", "n",
+            "top_k", "min_p", "repetition_penalty",
+            "after_thinking_temperature", "after_thinking_top_p", 
+            "after_thinking_top_k", "after_thinking_min_p",
+            "gumbel_softmax_temperature", "dirichlet_alpha",
+            "think_end_str", "early_stopping_entropy_threshold", 
+            "early_stopping_length_threshold", "enable_soft_thinking"
+        ]
+        
+        extra_body = {}
+        
+        # Add standard parameters directly
+        for param in standard_params:
+            if param in self.client_config:
+                request_params[param] = self.client_config[param]
+        
+        # Add extended parameters to extra_body
+        for param in extended_params:
+            if param in self.client_config:
+                extra_body[param] = self.client_config[param]
+        
+        # If there are extended parameters, add them to request_params
+        if extra_body:
+            request_params["extra_body"] = extra_body
+        
+        # extra_create_args can override client_config settings
         if extra_create_args:
+            # Handle extra_body separately if present in extra_create_args
+            if "extra_body" in extra_create_args:
+                if "extra_body" in request_params:
+                    request_params["extra_body"].update(extra_create_args["extra_body"])
+                else:
+                    request_params["extra_body"] = extra_create_args["extra_body"]
+                extra_create_args = {k: v for k, v in extra_create_args.items() if k != "extra_body"}
             request_params.update(extra_create_args)
 
-        response = await self._openai_client.chat.completions.create(**request_params)
-        content = response.choices[0].message.content
-        usage = {}
-        if response.usage:
-            usage = {
-                "prompt_tokens": response.usage.prompt_tokens,
-                "completion_tokens": response.usage.completion_tokens,
-                "total_tokens": response.usage.total_tokens,
-            }
-        return ModelResponse(content=content, usage=usage)
+        if stream:
+            # Handle streaming response
+            full_content = ""
+            usage = {}
+            stream_response = await self._openai_client.chat.completions.create(
+                **request_params
+            )
+            async for chunk in stream_response:
+                if chunk.choices and chunk.choices[0].delta.content:
+                    content_chunk = chunk.choices[0].delta.content
+                    full_content += content_chunk
+                    print(content_chunk, end="", flush=True)
+                if chunk.usage:
+                    usage = {
+                        "prompt_tokens": chunk.usage.prompt_tokens,
+                        "completion_tokens": chunk.usage.completion_tokens,
+                        "total_tokens": chunk.usage.total_tokens,
+                    }
+            print()  # Print newline after streaming completes
+            return ModelResponse(content=full_content, usage=usage)
+        else:
+            # Handle non-streaming response
+            response = await self._openai_client.chat.completions.create(
+                **request_params
+            )
+            content = response.choices[0].message.content
+            usage = {}
+            if response.usage:
+                usage = {
+                    "prompt_tokens": response.usage.prompt_tokens,
+                    "completion_tokens": response.usage.completion_tokens,
+                    "total_tokens": response.usage.total_tokens,
+                }
+            return ModelResponse(content=content, usage=usage)
 
     def remove_screenshot_from_message(self, msg: List[Dict[str, Any]] | Any) -> Any:
         """Remove the screenshot from the message content."""
@@ -424,7 +495,7 @@ class FaraAgent:
         system_message, _ = self._get_system_message(screenshot_for_system)
         history = system_message + history
         response = await self._make_model_call(
-            history, extra_create_args={"temperature": 0}
+            history, extra_create_args={"temperature": 0}, stream=self.enable_streaming
         )
         message = response.content
 

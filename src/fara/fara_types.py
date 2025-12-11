@@ -65,6 +65,7 @@ class ModelResponse:
 
     content: str
     usage: Dict[str, Any] = field(default_factory=dict)
+    raw_json: Dict[str, Any] | None = None
 
 
 @dataclass

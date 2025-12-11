@@ -1,5 +1,22 @@
 {
     "model": "default",
     "base_url": "http://localhost:5000/v1",
-    "api_key": "not-needed"
+    "api_key": "not-needed",
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "top_k": 30,
+    "min_p": 0.0,
+    "repetition_penalty": 1.0,
+    "after_thinking_temperature": 0.6,
+    "after_thinking_top_p": 0.95,
+    "after_thinking_top_k": 30,
+    "after_thinking_min_p": 0.0,
+    "n": 1,
+    "gumbel_softmax_temperature": 1.0,
+    "dirichlet_alpha": 1.0,
+    "max_tokens": 32768,
+    "enable_soft_thinking": false,
+    "think_end_str": "<tool_call>",
+    "early_stopping_entropy_threshold": 0.01,
+    "early_stopping_length_threshold": 256
 }

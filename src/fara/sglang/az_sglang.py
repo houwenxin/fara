@@ -14,22 +14,43 @@ from .sglang_facade import SGLang, Status
 
 # Try to setup CUDA_HOME from pip-installed nvidia-cuda-nvcc-cu12 if available
 if "CUDA_HOME" not in os.environ:
+    cuda_home_set = False
     try:
         import nvidia.cuda_nvcc
-        if nvidia.cuda_nvcc.__file__ is not None:
-            cuda_path = Path(nvidia.cuda_nvcc.__file__).parent
-            if (cuda_path / "bin" / "nvcc").exists():
-                logging.info(f"Found pip-installed nvcc at {cuda_path}")
-                os.environ["CUDA_HOME"] = str(cuda_path)
-                # Also add to PATH so subprocesses can find it
-                os.environ["PATH"] = f"{cuda_path}/bin:{os.environ['PATH']}"
-                # And LD_LIBRARY_PATH for libraries
-                lib_path = cuda_path / "lib64"
-                if lib_path.exists():
-                     current_ld = os.environ.get("LD_LIBRARY_PATH", "")
-                     os.environ["LD_LIBRARY_PATH"] = f"{lib_path}:{current_ld}"
+        # Try to find nvcc in the nvidia.cuda_nvcc package directory
+        import importlib.util
+        spec = importlib.util.find_spec("nvidia.cuda_nvcc")
+        if spec and spec.submodule_search_locations:
+            for search_path in spec.submodule_search_locations:
+                cuda_path = Path(search_path)
+                nvcc_path = cuda_path / "bin" / "nvcc"
+                if nvcc_path.exists():
+                    logging.info(f"Found pip-installed nvcc at {cuda_path}")
+                    os.environ["CUDA_HOME"] = str(cuda_path)
+                    os.environ["PATH"] = f"{cuda_path}/bin:{os.environ.get('PATH', '')}"
+                    lib_path = cuda_path / "lib64"
+                    if lib_path.exists():
+                        current_ld = os.environ.get("LD_LIBRARY_PATH", "")
+                        os.environ["LD_LIBRARY_PATH"] = f"{lib_path}:{current_ld}"
+                    cuda_home_set = True
+                    break
     except (ImportError, AttributeError):
         pass
+    
+    # Fallback: set a dummy CUDA_HOME to avoid deep_gemm initialization error
+    if not cuda_home_set:
+        # Check common CUDA installation paths
+        for potential_cuda in ["/usr/local/cuda", "/opt/cuda", "/usr/local/cuda-12", "/usr/local/cuda-11"]:
+            if Path(potential_cuda).exists():
+                logging.info(f"Using system CUDA at {potential_cuda}")
+                os.environ["CUDA_HOME"] = potential_cuda
+                cuda_home_set = True
+                break
+        
+        # Last resort: set a dummy path to avoid assertion error in deep_gemm
+        if not cuda_home_set:
+            logging.warning("CUDA_HOME not found. Setting dummy path to avoid deep_gemm error.")
+            os.environ["CUDA_HOME"] = "/usr/local/cuda"
 
 try:
     from aztool.azcp import AzFolder, LocalFolder
@@ -145,9 +166,14 @@ class AzSGLang:
         device_id,
         dtype="auto",
         use_external_endpoint=False,
-        disable_cuda_graph=False,
-        mem_fraction_static=None,
+        disable_cuda_graph=True,
+        mem_fraction_static=0.8,
         attention_backend="flashinfer",
+        enable_soft_thinking=False,
+        max_topk=10,
+        disable_overlap_schedule=False,
+        sampling_backend="flashinfer",
+        max_generated_tokens=32768,
     ):
         self.model_az = None
         self.local_model_path = None
@@ -158,6 +184,11 @@ class AzSGLang:
         self.disable_cuda_graph = disable_cuda_graph
         self.mem_fraction_static = mem_fraction_static
         self.attention_backend = attention_backend
+        self.enable_soft_thinking = enable_soft_thinking
+        self.max_topk = max_topk
+        self.disable_overlap_schedule = disable_overlap_schedule
+        self.sampling_backend = sampling_backend
+        self.max_generated_tokens = max_generated_tokens
         self.use_external_endpoint = use_external_endpoint
         if model_url and not use_external_endpoint:
             if _is_azure_blob_url(model_url):
@@ -195,6 +226,11 @@ class AzSGLang:
                 disable_cuda_graph=self.disable_cuda_graph,
                 mem_fraction_static=self.mem_fraction_static,
                 attention_backend=self.attention_backend,
+                enable_soft_thinking=self.enable_soft_thinking,
+                max_topk=self.max_topk,
+                disable_overlap_schedule=self.disable_overlap_schedule,
+                sampling_backend=self.sampling_backend,
+                max_generated_tokens=self.max_generated_tokens,
             )
             self.sglang.start()
             print("SGLang has started")
@@ -213,6 +249,11 @@ class AzSGLang:
                 disable_cuda_graph=self.disable_cuda_graph,
                 mem_fraction_static=self.mem_fraction_static,
                 attention_backend=self.attention_backend,
+                enable_soft_thinking=self.enable_soft_thinking,
+                max_topk=self.max_topk,
+                disable_overlap_schedule=self.disable_overlap_schedule,
+                sampling_backend=self.sampling_backend,
+                max_generated_tokens=self.max_generated_tokens,
             )
             self.sglang.start()
             print("SGLang has started")
@@ -248,6 +289,11 @@ async def lifespan(app: FastAPI):
                 disable_cuda_graph=args.disable_cuda_graph,
                 mem_fraction_static=args.mem_fraction_static,
                 attention_backend=args.attention_backend,
+                enable_soft_thinking=args.enable_soft_thinking,
+                max_topk=args.max_topk,
+                disable_overlap_schedule=args.disable_overlap_schedule,
+                sampling_backend=args.sampling_backend,
+                max_generated_tokens=args.max_generated_tokens,
             )
             cached_sglang.start()
         else:
@@ -259,6 +305,11 @@ async def lifespan(app: FastAPI):
                 disable_cuda_graph=args.disable_cuda_graph,
                 mem_fraction_static=args.mem_fraction_static,
                 attention_backend=args.attention_backend,
+                enable_soft_thinking=args.enable_soft_thinking,
+                max_topk=args.max_topk,
+                disable_overlap_schedule=args.disable_overlap_schedule,
+                sampling_backend=args.sampling_backend,
+                max_generated_tokens=args.max_generated_tokens,
             )
             az_sglang.__enter__()
             if az_sglang.sglang:
@@ -284,16 +335,50 @@ app = FastAPI(lifespan=lifespan)
 @app.post("/v1/chat/completions")
 async def post_v1_chat_completions(request: Request):
     body = await request.body()
-    async with httpx.AsyncClient() as client:
-        resp = await client.post(
-            f"http://localhost:{args.sglang_port}/v1/chat/completions",
-            content=body,
-            headers=dict(request.headers),
-            timeout=None,
+    
+    # Parse the request to check if streaming is enabled
+    import json
+    try:
+        request_data = json.loads(body)
+        is_streaming = request_data.get("stream", False)
+    except:
+        is_streaming = False
+    
+    if is_streaming:
+        # Handle streaming response
+        async def stream_response():
+            async with httpx.AsyncClient() as client:
+                async with client.stream(
+                    "POST",
+                    f"http://localhost:{args.sglang_port}/v1/chat/completions",
+                    content=body,
+                    headers=dict(request.headers),
+                    timeout=None,
+                ) as resp:
+                    async for chunk in resp.aiter_bytes():
+                        yield chunk
+        
+        from fastapi.responses import StreamingResponse
+        return StreamingResponse(
+            stream_response(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+            }
         )
-    return Response(
-        content=resp.content, status_code=resp.status_code, headers=resp.headers
-    )
+    else:
+        # Handle non-streaming response
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(
+                f"http://localhost:{args.sglang_port}/v1/chat/completions",
+                content=body,
+                headers=dict(request.headers),
+                timeout=None,
+            )
+            return Response(
+                content=resp.content, status_code=resp.status_code, headers=resp.headers
+            )
 
 
 @app.get("/model")
@@ -343,8 +428,101 @@ if __name__ == "__main__":
         default="flashinfer",
         help="Attention backend to use (use 'triton' or 'torch_native' to avoid nvcc requirement)",
     )
+    parser.add_argument(
+        "--enable-soft-thinking",
+        action="store_true",
+        help="Enable Soft Thinking mode for improved reasoning",
+    )
+    parser.add_argument(
+        "--max-topk",
+        type=int,
+        default=15,
+        help="Maximum top-k value for Soft Thinking (default: 15)",
+    )
+    parser.add_argument(
+        "--disable-overlap-schedule",
+        action="store_true",
+        help="Disable overlap scheduling (required for Soft Thinking)",
+    )
+    parser.add_argument(
+        "--sampling-backend",
+        type=str,
+        choices=["flashinfer", "pytorch"],
+        default="flashinfer",
+        help="Sampling backend to use (default: flashinfer)",
+    )
+    parser.add_argument(
+        "--max-generated-tokens",
+        type=int,
+        default=32768,
+        help="Maximum number of tokens to generate (default: 32768)",
+    )
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        default=0.6,
+        help="Sampling temperature (default: 0.6)",
+    )
+    parser.add_argument(
+        "--top-p",
+        type=float,
+        default=0.95,
+        help="Top-p (nucleus) sampling parameter (default: 0.95)",
+    )
+    parser.add_argument(
+        "--top-k",
+        type=int,
+        default=30,
+        help="Top-k sampling parameter (default: 30)",
+    )
+    parser.add_argument(
+        "--min-p",
+        type=float,
+        default=0.0,
+        help="Min-p sampling parameter (default: 0.0)",
+    )
+    parser.add_argument(
+        "--after-thinking-temperature",
+        type=float,
+        default=0.6,
+        help="Temperature after thinking phase (default: 0.6)",
+    )
+    parser.add_argument(
+        "--after-thinking-top-p",
+        type=float,
+        default=0.95,
+        help="Top-p after thinking phase (default: 0.95)",
+    )
+    parser.add_argument(
+        "--after-thinking-top-k",
+        type=int,
+        default=30,
+        help="Top-k after thinking phase (default: 30)",
+    )
+    parser.add_argument(
+        "--after-thinking-min-p",
+        type=float,
+        default=0.0,
+        help="Min-p after thinking phase (default: 0.0)",
+    )
+    parser.add_argument(
+        "--early-stopping-entropy-threshold",
+        type=float,
+        default=0.0,
+        help="Entropy threshold for early stopping (default: 0.0)",
+    )
+    parser.add_argument(
+        "--early-stopping-length-threshold",
+        type=int,
+        default=256,
+        help="Length threshold for early stopping (default: 256)",
+    )
     args = parser.parse_args()
-
+    # Print arguments for debugging
+    print("Starting AzSGLang with arguments:")
+    for arg, value in vars(args).items():
+        print(f"  {arg}: {value}")
+        
     import uvicorn
 
     uvicorn.run(app, host="0.0.0.0", port=args.port)

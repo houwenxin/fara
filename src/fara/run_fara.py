@@ -45,6 +45,7 @@ async def run_fara_agent(
     save_screenshots: bool = True,
     max_rounds: int = 100,
     use_browser_base: bool = False,
+    enable_streaming: bool = False,
 ):
     # Initialize browser manager
     print("Initializing Browser...")
@@ -71,6 +72,7 @@ async def run_fara_agent(
         downloads_folder=downloads_folder,
         save_screenshots=save_screenshots,
         max_rounds=max_rounds,
+        enable_streaming=enable_streaming,
     )
 
     try:
@@ -149,6 +151,11 @@ def main():
         help="Maximum number of rounds for the agent to run",
     )
     parser.add_argument(
+        "--enable_streaming",
+        action="store_true",
+        help="Enable streaming output for generated text",
+    )
+    parser.add_argument(
         "--browserbase",
         action="store_true",
         help="Whether to use BrowserBase for browser management",
@@ -156,7 +163,7 @@ def main():
     parser.add_argument(
         "--endpoint_config",
         type=Path,
-        default=None,
+        default="endpoint_configs/sglang_config.json",
         help="Path to the endpoint configuration JSON file. By default, tries local vllm on 5000 port",
     )
     parser.add_argument(
@@ -176,6 +183,108 @@ def main():
         type=str,
         default=None,
         help="Model name to use (overrides endpoint_config)",
+    )
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        default=None,
+        help="Sampling temperature (overrides endpoint_config, default: 0.0 for Fara)",
+    )
+    parser.add_argument(
+        "--top_p",
+        type=float,
+        default=None,
+        help="Top-p (nucleus) sampling parameter (overrides endpoint_config)",
+    )
+    parser.add_argument(
+        "--top_k",
+        type=int,
+        default=None,
+        help="Top-k sampling parameter (overrides endpoint_config)",
+    )
+    parser.add_argument(
+        "--max_tokens",
+        type=int,
+        default=None,
+        help="Maximum number of tokens to generate (overrides endpoint_config)",
+    )
+    # SGLang-specific parameters
+    parser.add_argument(
+        "--min_p",
+        type=float,
+        default=None,
+        help="Min-p sampling parameter (overrides endpoint_config)",
+    )
+    parser.add_argument(
+        "--repetition_penalty",
+        type=float,
+        default=None,
+        help="Repetition penalty (overrides endpoint_config)",
+    )
+    parser.add_argument(
+        "--enable_soft_thinking",
+        action="store_true",
+        default=None,
+        help="Enable soft thinking mode (overrides endpoint_config)",
+    )
+    parser.add_argument(
+        "--no_soft_thinking",
+        action="store_true",
+        help="Disable soft thinking mode (overrides endpoint_config)",
+    )
+    parser.add_argument(
+        "--think_end_str",
+        type=str,
+        default=None,
+        help="String that marks the end of thinking (overrides endpoint_config)",
+    )
+    parser.add_argument(
+        "--early_stopping_entropy_threshold",
+        type=float,
+        default=None,
+        help="Early stopping entropy threshold (overrides endpoint_config)",
+    )
+    parser.add_argument(
+        "--early_stopping_length_threshold",
+        type=int,
+        default=None,
+        help="Early stopping length threshold (overrides endpoint_config)",
+    )
+    parser.add_argument(
+        "--after_thinking_temperature",
+        type=float,
+        default=None,
+        help="Temperature after thinking phase (overrides endpoint_config)",
+    )
+    parser.add_argument(
+        "--after_thinking_top_p",
+        type=float,
+        default=None,
+        help="Top-p after thinking phase (overrides endpoint_config)",
+    )
+    parser.add_argument(
+        "--after_thinking_top_k",
+        type=int,
+        default=None,
+        help="Top-k after thinking phase (overrides endpoint_config)",
+    )
+    parser.add_argument(
+        "--after_thinking_min_p",
+        type=float,
+        default=None,
+        help="Min-p after thinking phase (overrides endpoint_config)",
+    )
+    parser.add_argument(
+        "--gumbel_softmax_temperature",
+        type=float,
+        default=None,
+        help="Gumbel softmax temperature (overrides endpoint_config)",
+    )
+    parser.add_argument(
+        "--dirichlet_alpha",
+        type=float,
+        default=None,
+        help="Dirichlet alpha parameter (overrides endpoint_config)",
     )
 
     args = parser.parse_args()
@@ -204,6 +313,41 @@ def main():
         endpoint_config["base_url"] = args.base_url
     if args.model:
         endpoint_config["model"] = args.model
+    if args.temperature is not None:
+        endpoint_config["temperature"] = args.temperature
+    if args.top_p is not None:
+        endpoint_config["top_p"] = args.top_p
+    if args.top_k is not None:
+        endpoint_config["top_k"] = args.top_k
+    if args.max_tokens is not None:
+        endpoint_config["max_tokens"] = args.max_tokens
+    # SGLang-specific parameter overrides
+    if args.min_p is not None:
+        endpoint_config["min_p"] = args.min_p
+    if args.repetition_penalty is not None:
+        endpoint_config["repetition_penalty"] = args.repetition_penalty
+    if args.enable_soft_thinking:
+        endpoint_config["enable_soft_thinking"] = True
+    if args.no_soft_thinking:
+        endpoint_config["enable_soft_thinking"] = False
+    if args.think_end_str is not None:
+        endpoint_config["think_end_str"] = args.think_end_str
+    if args.early_stopping_entropy_threshold is not None:
+        endpoint_config["early_stopping_entropy_threshold"] = args.early_stopping_entropy_threshold
+    if args.early_stopping_length_threshold is not None:
+        endpoint_config["early_stopping_length_threshold"] = args.early_stopping_length_threshold
+    if args.after_thinking_temperature is not None:
+        endpoint_config["after_thinking_temperature"] = args.after_thinking_temperature
+    if args.after_thinking_top_p is not None:
+        endpoint_config["after_thinking_top_p"] = args.after_thinking_top_p
+    if args.after_thinking_top_k is not None:
+        endpoint_config["after_thinking_top_k"] = args.after_thinking_top_k
+    if args.after_thinking_min_p is not None:
+        endpoint_config["after_thinking_min_p"] = args.after_thinking_min_p
+    if args.gumbel_softmax_temperature is not None:
+        endpoint_config["gumbel_softmax_temperature"] = args.gumbel_softmax_temperature
+    if args.dirichlet_alpha is not None:
+        endpoint_config["dirichlet_alpha"] = args.dirichlet_alpha
 
     asyncio.run(
         run_fara_agent(
@@ -215,6 +359,7 @@ def main():
             save_screenshots=args.save_screenshots,
             max_rounds=args.max_rounds,
             use_browser_base=args.browserbase,
+            enable_streaming=args.enable_streaming,
         )
     )
 

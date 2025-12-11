@@ -49,12 +49,21 @@ source .sglang-venv/bin/activate
 # Install dependencies
 pip install -r src/fara/sglang/requirements.txt
 
-# Run the server
+# Run the server (standard mode)
 export PYTHONPATH=$PYTHONPATH:$(pwd)/src
 python -m fara.sglang.az_sglang --model_url "microsoft/Fara-7B" --port 5000 --dtype auto
+
+# Run with Soft Thinking for enhanced reasoning (see Soft Thinking Setup section)
+python -m fara.sglang.az_sglang \
+    --model_url "microsoft/Fara-7B" \
+    --port 5000 \
+    --dtype auto \
+    --enable-soft-thinking \
+    --max-topk 15 \
+    --disable-overlap-schedule
 ```
 
-Then you can iterative query it with:
+Then you can iteratively query it with:
 ```bash
 fara-cli --task "whats the weather in new york now"
 ```
@@ -116,17 +125,19 @@ Fara-7B can automate everyday web tasks including:
 
 **New: Soft Thinking Support** 🧠
 
-Fara now supports [Soft Thinking](https://arxiv.org/abs/2505.15778), an advanced inference technique that enables enhanced reasoning by operating in continuous concept space. This is particularly beneficial for:
+Fara now supports [Soft Thinking](https://arxiv.org/abs/2505.15778), an advanced inference technique that enables enhanced reasoning by operating in continuous concept space. This approach improves performance on:
 - Complex multi-step reasoning tasks
 - Mathematical problem solving
-- Tasks requiring careful planning
+- Tasks requiring careful planning and deliberation
 
-See [SOFT_THINKING.md](SOFT_THINKING.md) for detailed usage instructions.
+To use Soft Thinking, you need to:
+1. Install the Soft Thinking modified SGLang package (see [Installation](#installation))
+2. Start the server with `--enable-soft-thinking` flag
+3. Use appropriate sampling parameters for Soft Thinking
 
-```bash
-# Enable Soft Thinking for enhanced reasoning
-fara-cli --task "complex task" --enable_soft_thinking
-```
+See the [Soft Thinking section](#soft-thinking-setup) for detailed setup instructions.
+
+---
 
 ### Performance Highlights
 
@@ -212,6 +223,63 @@ playwright install
 
 Note: If you plan on hosting with Azure Foundry only, you can skip the `[vllm]` and just do `pip install -e .`
 
+---
+
+## Soft Thinking Setup
+
+To enable Soft Thinking capabilities, you need to install the modified SGLang package that supports continuous concept space reasoning. **Important:** Due to dependency conflicts between the Soft Thinking SGLang package and other components (webeval, vllm), you should install Soft Thinking in a completely separate environment with Python 3.11 or 3.12.
+
+**Prerequisites:** 
+- Python 3.11 or 3.12 (required for torch==2.6.0 compatibility)
+- If using conda: `conda create -n sglang-soft-thinking python=3.12`
+- If using venv: ensure `python3.12` is installed on your system
+
+```bash
+# 1. We recommend to follow the Docker environment setup process in the Soft-Thinking library
+
+# 2. Install the Soft Thinking modified SGLang package FIRST
+# Replace with the actual path to your Soft Thinking SGLang package
+cd /path/to/sglang
+git checkout soft_thinking
+pip install -e "python"
+
+# 3. Install Fara package (minimal dependencies, without vllm or webeval)
+cd /path/to/fara
+pip install -e .
+
+# 4. Install Playwright
+playwright install
+```
+
+**Note on Dependency Conflicts:** The Soft Thinking SGLang package requires specific versions (torch==2.6.0) that are only available for Python 3.11-3.12. This is why a separate environment with the correct Python version is required. The installation may show warnings about incompatible versions, but the Soft Thinking functionality will work correctly as long as you:
+- Use **Python 3.11 or 3.12** (not 3.13+)
+- Install SGLang **before** the Fara package
+- Do **not** install webeval or vllm extras in this environment (`pip install -e .` instead of `pip install -e .[vllm]`)
+- Only use this environment for running the Soft Thinking server, not for evaluation scripts
+
+**Starting the server with Soft Thinking:**
+
+```bash
+export PYTHONPATH=$PYTHONPATH:/path/to/fara/src
+python -m fara.sglang.az_sglang \
+    --model_url "microsoft/Fara-7B" \
+    --port 5000 \
+    --dtype auto \
+    --enable-soft-thinking \
+    --max-topk 15 \
+    --disable-overlap-schedule
+```
+
+**Soft Thinking Parameters:**
+- `--enable-soft-thinking`: Enable Soft Thinking mode
+- `--max-topk`: Maximum number of top-k tokens to consider (default: 15)
+- `--disable-overlap-schedule`: Required for Soft Thinking to work properly
+- `--sampling-backend`: Choose between `flashinfer` (default) or `pytorch`
+
+**Note:** Soft Thinking requires additional GPU memory and may increase inference time, but provides improved reasoning capabilities for complex tasks.
+
+---
+
 
 ## Windows
 
@@ -291,6 +359,12 @@ Run the test script to see Fara in action:
 ```bash
 fara-cli --task "what is the weather in new york now"
 ```
+
+**Additional CLI Options:**
+- `--enable_streaming`: Enable streaming output for real-time text generation
+- `--endpoint_config`: Path to endpoint configuration JSON (default: `endpoint_configs/sglang_config.json`)
+- `--enable_soft_thinking`: Enable Soft Thinking mode for enhanced reasoning
+- `--headful`: Run browser in visible (non-headless) mode
 
 If you didn't use vLLM to host, please specify the correct `--base_url [your_base_url] --api_key [your_api_key] --model [your_model_name]`
 
